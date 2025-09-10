@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>ShoulderSurf Guard (のぞき見検知)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="./style.css" />
+
+  <!-- jQuery（任意） -->
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <!-- 1) TensorFlow.js -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+  <!-- 2) MediaPipe FaceMesh ランタイム（UMD） -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js"></script>
+ 
+  <!-- ★ 旧安定版（UMD）を使用：0.0.3 は SupportedPackages を必ず持つ -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/@tensorflow-models/face-landmarks-detection@0.0.3/dist/face-landmarks-detection.min.js"></script>
+ 
+  <!-- 4) BlazeFace（顔検出、tfjs 依存のみ） -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
+ 
+</head>
+
+<body>
+  <header>
+    <h1>のぞき見くん </h1>
+    <div class="status">
+      <span id="status-dot" class="dot gray"></span>
+      <span id="status-text">待機中</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左カラム -->
+    <main id="ssg-left" class="pane-left">
+      <section class="video-wrap">
+        <div class="video-box">
+          <video id="camera" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div id="flash" class="flash"></div>
+          <div id="alert-banner" class="alert-banner" aria-live="assertive">のぞき見を検知！</div>
+        </div>
+
+        <div class="controls card">
+          <div class="row">
+            <button id="btnStart" class="btn primary">カメラ開始</button>
+            <button id="btnStop" class="btn">停止</button>
+            <button id="btnCalib" class="btn">自分を登録</button>
+          </div>
+
+          <div class="row open-tab">
+            <label>
+              <input type="checkbox" id="optOpenTab" />
+              のぞき見検知時にURLを新しいタブで開く
+            </label>
+            <input type="url" id="alertOpenUrl" placeholder="https://example.com" aria-label="検知時に開くURL" />
+          </div>
+
+          <div class="row">
+            <label>
+              感度（連続フレーム閾値）:
+              <input type="range" id="framesThreshold" min="3" max="30" value="10" />
+              <span id="framesVal">10</span> f
+            </label>
+          </div>
+
+          <div class="row chips">
+            <label><input type="checkbox" id="optBeep" checked> ビープ音</label>
+            <label><input type="checkbox" id="optFlash" checked> 画面フラッシュ</label>
+            <label><input type="checkbox" id="optBoxes" checked> 枠線表示</label>
+          </div>
+
+          <div class="row note">
+            ※「自分を登録」は現在フレームの<strong>最大の顔</strong>を自分とみなします。以後、<b>自分以外</b>の顔が映ると警告します（簡易識別）。
+          </div>
+        </div>
+      </section>
+
+      <section class="log card">
+        <div class="log-header">
+          <h2>イベントログ</h2>
+          <button id="btnExport" class="btn small">CSVエクスポート</button>
+          <button id="btnClear" class="btn small">クリア</button>
+        </div>
+        <ul id="logList"></ul>
+      </section>
+
+      <footer>
+        <small>
+          プライバシー: 処理は全てローカル（ブラウザ）で行われます。映像はサーバに送信しません。<br>
+          注意: 環境・光量・マスク・写真/ポスター等で誤検知の可能性があります。
+        </small>
+      </footer>
+    </main>
+
+    <!-- 右カラム（YouTube） -->
+    <aside id="yt-right" class="pane-right" aria-label="YouTubeプレイヤー">
+      <div class="card yt-card">
+        <div class="yt-header">
+          <h2>YouTube</h2>
+          <form id="ytForm" class="yt-form" onsubmit="return false;">
+            <input id="ytUrl" type="text" placeholder="YouTubeのURL または 動画ID" aria-label="YouTubeのURLまたはID">
+            <button id="ytLoad" class="btn primary" title="読み込む">読み込む</button>
+          </form>
+        </div>
+        <div class="yt-player">
+          <iframe id="ytIframe" src="https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0" title="YouTube video player"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        </div>
+        <p class="yt-hint">URL例: <code>https://www.youtube.com/watch?v=XXXXXXXXXXX</code> /
+          <code>https://youtu.be/XXXXXXXXXXX</code> / <code>動画IDのみ</code></p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 検知スナップ＆怒り度モーダル -->
+  <div id="intruder-modal" class="modal" aria-hidden="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <button id="intruderClose" class="btn small close" aria-label="閉じる">×</button>
+
+      <h3 class="modal-title">のぞき見を検知</h3>
+
+      <div class="modal-body">
+        <div class="img-wrap">
+          <img id="intruderImg" alt="検知した人物のスナップショット">
+        </div>
+        <div class="side">
+          <div id="angerScore" class="anger-big" aria-live="polite">怒り度 —</div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <a id="intruderDownload" class="btn" download>画像を保存</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
